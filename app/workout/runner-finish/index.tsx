@@ -10,6 +10,8 @@ interface Params {
   title?: string;
   subtitle?: string;
   editFinishedId?: string;
+  garminActivityId?: string;
+  workoutSource?: "workouts" | "workout";
 }
 
 function useLocalSearchParams(): Params {
@@ -25,6 +27,8 @@ const RunnerFinishView = () => {
     title,
     subtitle,
     editFinishedId,
+    garminActivityId,
+    workoutSource,
   } = useLocalSearchParams();
   const safeId = id ?? "";
   const outdoorBool = outdoor === "true";
@@ -38,6 +42,8 @@ const RunnerFinishView = () => {
         titleStr={titleStr}
         subtitle={subtitle}
         editFinishedId={editFinishedId}
+        garminActivityId={garminActivityId}
+        workoutSource={workoutSource}
       />
     );
   }
@@ -47,7 +53,7 @@ const RunnerFinishView = () => {
       intensitie={intensitiesBool}
       unrealizedTrainingBool={unrealizedTrainingBool}
       titleStr={titleStr}
-        editFinishedId={editFinishedId}
+      editFinishedId={editFinishedId}
     />
   );
 };

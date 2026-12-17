@@ -7,6 +7,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 interface HeaderProps {
   title?: string;
+  appearance?: "default" | "anthropometry";
   showNotifications?: boolean;
   showProfileShortcut?: boolean;
   profileShortcutSize?: number;
@@ -16,6 +17,7 @@ interface HeaderProps {
 
 const Header = ({
   title,
+  appearance = "default",
   showNotifications = false,
   showProfileShortcut = false,
   profileShortcutSize = 48,
@@ -63,6 +65,53 @@ const Header = ({
   const handleProfileShortcut = () => {
     navigation.navigate("(menu)" as never);
   };
+
+  if (appearance === "anthropometry") {
+    return (
+      <View
+        style={{
+          backgroundColor: "#090B16",
+          paddingHorizontal: 12,
+          paddingVertical: 12,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+        }}
+      >
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Voltar ao menu"
+          onPress={handleBack}
+          style={{
+            width: 44,
+            height: 44,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <ArrowLeft color="#F5F4FF" size={24} />
+        </TouchableOpacity>
+        <Text
+          accessibilityRole="header"
+          style={{
+            color: "#F5F4FF",
+            fontSize: 16,
+            lineHeight: 23,
+            fontWeight: "700",
+            flex: 1,
+            textAlign: "center",
+          }}
+        >
+          {title}
+        </Text>
+        <View style={{ width: 32, alignItems: "center" }}>
+          <Text accessible={false} style={{ color: "#C4B5FD", fontSize: 28 }}>
+            ◇
+          </Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View className="bg-black border-b border-gray-800 px-4 pt-4">

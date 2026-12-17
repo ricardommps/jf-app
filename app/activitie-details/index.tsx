@@ -982,7 +982,7 @@ export default function ActivitieDetailsScreen() {
   const activityLinkLabel = stravaUrl
     ? "Visualizar no Strava"
     : activityLinkUrl
-      ? "Visualizar atividade"
+      ? details?.source === "garmin" ? "Visualizar no Garmin Connect" : "Visualizar atividade"
       : null;
   const activityLinkIconName = stravaUrl ? "strava" : "external-link-alt";
   const activityLinkIconColor = stravaUrl ? "#FC5200" : "#8C95AA";
@@ -1089,8 +1089,7 @@ const indoorMetricItems =
         )
       : [];
   const effortIcon =
-    rpeConfiguration.find((item) => item.value === (details?.rpe ?? 0))?.icon ??
-    null;
+    details?.rpe == null ? null : rpeConfiguration.find((item) => item.value === details.rpe)?.icon ?? null;
 
   return (
     <SafeAreaView className="flex-1 bg-black">
@@ -1115,6 +1114,8 @@ const indoorMetricItems =
           </View>
         </View>
       </View>
+
+      {details?.source === "garmin" && !isLoading && !isError && <View className="px-6 pb-3"><Text className="text-[14px] text-[#AAB3C2]">{details.attribution ?? `Garmin${details.garminDeviceName ? " " + details.garminDeviceName : ""}`}</Text></View>}
 
       {isLoading ? (
         <Loading />

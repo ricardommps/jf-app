@@ -8,8 +8,12 @@ import { Platform } from "react-native";
 
 import { ENV } from "@/config/env";
 import globalEventEmitter from "@/utils/events";
+import { isGarminSensitiveUrl } from "@/utils/garmin";
 
 const TIMEOUT = 30000;
+function isSensitiveRequest(config: any): boolean {
+  return !!config?.sensitiveData || isGarminSensitiveUrl(config?.url);
+}
 
 class APICaller {
   static instance: APICaller | null = null;
@@ -74,7 +78,9 @@ class APICaller {
         return config;
       },
       (error) => {
-        Sentry.captureException(error);
+        if (!isSensitiveRequest(error?.config)) {
+          Sentry.captureException(error);
+        }
         return Promise.reject(error);
       },
     );
@@ -98,7 +104,7 @@ class APICaller {
           return Promise.reject(error);
         }
 
-        if (!this.isLoggingOut) {
+        if (!this.isLoggingOut && !isSensitiveRequest(error.config)) {
           Sentry.captureException(error);
         }
 
@@ -115,10 +121,12 @@ class APICaller {
             method: error.config?.method?.toUpperCase() || "",
           };
 
-          Sentry.captureMessage("Network Error", {
-            level: "error",
-            extra: errorDetails,
-          });
+          if (!isSensitiveRequest(error.config)) {
+            Sentry.captureMessage("Network Error", {
+              level: "error",
+              extra: errorDetails,
+            });
+          }
           if (!shouldSkipNetworkErrorHandler) {
             this.handleNetworkError(errorDetails);
           }
@@ -329,7 +337,11 @@ class APICaller {
         throw error;
       }
 
-      if (!this.hasLoggedOut && !this.isLoggingOut) {
+      if (
+        !this.hasLoggedOut &&
+        !this.isLoggingOut &&
+        !isGarminSensitiveUrl(endpoint)
+      ) {
         Sentry.captureException(error);
       }
 

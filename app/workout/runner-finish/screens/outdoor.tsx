@@ -1,3 +1,18 @@
+import { useIsFocused } from "@react-navigation/native";
+import { useSession } from "@/contexts/Authentication";
+import { useGarminShare } from "@/contexts/GarminShareContext";
+import {
+  getGarminActivity,
+  resolveGarminActivity,
+  finalizeGarminActivity,
+} from "@/services/garmin-activities.service";
+import {
+  GarminActivityError,
+  garminFinalizationPayload,
+  formatGarminDate,
+  type GarminEditableValues,
+} from "@/utils/garmin-activity";
+
 import { DistancePicker, TimePicker } from "@/components/picker-modal";
 import Loading from "@/components/shared/loading";
 import { Box } from "@/components/ui/box";
@@ -25,11 +40,12 @@ import {
 import { convertDate } from "@/utils/format-time";
 import { zodResolver } from "@hookform/resolvers/zod";
 import dayjs from "dayjs";
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { CalendarDays } from "lucide-react-native";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState, useRef } from "react";
 import { Controller, useForm } from "react-hook-form";
 import {
+  AppState,
   Modal,
   ScrollView,
   TouchableOpacity,
@@ -52,67 +68,74 @@ import {
   useStravaActivities,
   useStravaStatus,
 } from "@/hooks/useConnectStrava/useConnectStrava";
-import { finishedWorkout, getFinishedActivitiesDetails, updateFinished } from "@/services/finished.service";
-import { useQuery } from "@tanstack/react-query";
+import {
+  finishedWorkout,
+  getFinishedActivitiesDetails,
+  updateFinished,
+} from "@/services/finished.service";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { calendarBaseTheme } from "@/utils/calendar-base-theme";
 import { FontAwesome5 } from "@expo/vector-icons";
 
-interface FormData {
-  activityUrl: string;
-  activityId: string;
-  platform: string;
-  notes: string;
-}
-
-const workoutSchema = z.object({
-  workoutsId: z.string(),
-  rpe: z.number(),
-  trimp: z.number(),
-  link: z.string(),
-  linkstrava: z.string(),
-  comments: z.string(),
-  outdoor: z.boolean(),
-  source: z.string().optional(),
-  externalId: z.number().nullable().optional(),
-  summaryPolyline: z.string().nullable().optional(),
-  stravaActivityName: z.string().nullable().optional(),
-  stravaActivityType: z.string().nullable().optional(),
-  stravaSportType: z.string().nullable().optional(),
-  stravaWorkoutType: z.number().nullable().optional(),
-  stravaDeviceName: z.string().nullable().optional(),
-  stravaTimezone: z.string().nullable().optional(),
-  stravaStartDate: z.string().nullable().optional(),
-  stravaStartDateLocal: z.string().nullable().optional(),
-  elapsedTimeInSeconds: z.number().nullable().optional(),
-  totalElevationGain: z.number().nullable().optional(),
-  averageHeartrate: z.number().nullable().optional(),
-  maxHeartrate: z.number().nullable().optional(),
-  averageCadence: z.number().nullable().optional(),
-  calories: z.number().nullable().optional(),
-  startLatitude: z.number().nullable().optional(),
-  startLongitude: z.number().nullable().optional(),
-  endLatitude: z.number().nullable().optional(),
-  endLongitude: z.number().nullable().optional(),
-  locationLabel: z.string().nullable().optional(),
-  locationCity: z.string().nullable().optional(),
-  locationState: z.string().nullable().optional(),
-  locationCountry: z.string().nullable().optional(),
-  distanceInMeters: z
-    .number()
-    .min(1, "A distância deve ser maior que 0")
-    .refine((val) => val > 0, { message: "Campo distância obrigatório" }),
-  durationInSeconds: z
-    .number()
-    .min(1, "O tempo deve ser maior que 0")
-    .refine((val) => val > 0, { message: "Campo tempo total obrigatório" }),
-  paceInSeconds: z.number(),
-  executionDay: z
-    .string()
-    .min(1, "Data de realização do treino obrigatório")
-    .refine((val) => val !== null && val !== "", {
-      message: "Data de realização do treino obrigatório",
-    }),
-});
+const workoutSchema = z
+  .object({
+    workoutsId: z.string(),
+    rpe: z.number().min(0).max(10).nullable(),
+    trimp: z.number().nullable(),
+    link: z.string(),
+    linkstrava: z.string(),
+    comments: z.string(),
+    outdoor: z.boolean(),
+    source: z.string().optional(),
+    externalId: z.number().nullable().optional(),
+    summaryPolyline: z.string().nullable().optional(),
+    stravaActivityName: z.string().nullable().optional(),
+    stravaActivityType: z.string().nullable().optional(),
+    stravaSportType: z.string().nullable().optional(),
+    stravaWorkoutType: z.number().nullable().optional(),
+    stravaDeviceName: z.string().nullable().optional(),
+    stravaTimezone: z.string().nullable().optional(),
+    stravaStartDate: z.string().nullable().optional(),
+    stravaStartDateLocal: z.string().nullable().optional(),
+    elapsedTimeInSeconds: z.number().nullable().optional(),
+    totalElevationGain: z.number().nullable().optional(),
+    averageHeartrate: z.number().nullable().optional(),
+    maxHeartrate: z.number().nullable().optional(),
+    averageCadence: z.number().nullable().optional(),
+    calories: z.number().nullable().optional(),
+    startLatitude: z.number().nullable().optional(),
+    startLongitude: z.number().nullable().optional(),
+    endLatitude: z.number().nullable().optional(),
+    endLongitude: z.number().nullable().optional(),
+    locationLabel: z.string().nullable().optional(),
+    locationCity: z.string().nullable().optional(),
+    locationState: z.string().nullable().optional(),
+    locationCountry: z.string().nullable().optional(),
+    distanceInMeters: z.number().nonnegative().nullable(),
+    durationInSeconds: z.number().nonnegative().nullable(),
+    paceInSeconds: z.number().nullable(),
+    executionDay: z
+      .string()
+      .min(1, "Data de realização do treino obrigatório")
+      .refine((val) => val !== null && val !== "", {
+        message: "Data de realização do treino obrigatório",
+      }),
+  })
+  .superRefine((data, ctx) => {
+    if (data.source === "garmin") return;
+    if (data.distanceInMeters != null && data.distanceInMeters < 1)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["distanceInMeters"],
+        message: "A distância deve ser maior que 0",
+      });
+    if (data.durationInSeconds != null && data.durationInSeconds < 1)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["durationInSeconds"],
+        message: "O tempo deve ser maior que 0",
+      });
+  });
 
 type WorkoutFormData = z.infer<typeof workoutSchema>;
 
@@ -121,6 +144,8 @@ interface Props {
   titleStr?: string;
   subtitle?: string;
   editFinishedId?: string;
+  garminActivityId?: string;
+  workoutSource?: "workouts" | "workout";
 }
 
 type StravaImportedActivity = {
@@ -188,14 +213,68 @@ const OutdoorScreen = ({
   titleStr,
   subtitle,
   editFinishedId,
+  garminActivityId,
+  workoutSource,
 }: Props) => {
   const router = useRouter();
   const toast = useToast();
+  const { session, isLoading: sessionLoading } = useSession();
+  const ownerId = session?.user.id;
+  const owner = useRef(ownerId);
+  owner.current = ownerId;
+  const submitLock = useRef(false);
+  const garminEdits = useRef<
+    Partial<Record<keyof GarminEditableValues, boolean>>
+  >({});
+  const [garminFinishError, setGarminFinishError] = useState<string | null>(
+    null,
+  );
+  const { clear: clearShare } = useGarminShare();
+  const cache = useQueryClient();
+  const isGarmin = !!garminActivityId && !editFinishedId;
+  const focused = useIsFocused();
+  const [foreground, setForeground] = useState(
+    AppState.currentState === "active",
+  );
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) =>
+      setForeground(state === "active"),
+    );
+    return () => sub.remove();
+  }, []);
+  const hydratedGarmin = useRef<string | null>(null);
+  const garmin = useQuery({
+    queryKey: ["garmin-activities", ownerId, garminActivityId, "finish"],
+    queryFn: async ({ signal }) => {
+      const activity = await getGarminActivity(garminActivityId!, signal);
+      if (["pending", "processing", "retry"].includes(activity.fileStatus)) {
+        const resolved = await resolveGarminActivity(
+          activity.prefill.link,
+          signal,
+        );
+        return resolved.activity ?? activity;
+      }
+      return activity;
+    },
+    enabled: isGarmin && !!ownerId && !sessionLoading && focused && foreground,
+    refetchInterval: (q) =>
+      focused &&
+      foreground &&
+      q.state.data &&
+      ["pending", "processing", "retry"].includes(q.state.data.fileStatus) &&
+      q.state.dataUpdateCount < 12
+        ? 10000
+        : false,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    staleTime: Infinity,
+  });
 
   const { colorMode }: any = useContext(ThemeContext);
   const isDarkMode = colorMode === "dark";
 
-  const { data: stravaData } = useStravaStatus();
+  const { data: stravaData } = useStravaStatus({enabled:!isGarmin});
   const isConnected = stravaData?.connected ?? false;
 
   const [modalVisible, setModalVisible] = useState(false);
@@ -217,8 +296,8 @@ const OutdoorScreen = ({
 
   const defaultValues = useMemo(
     () => ({
-      rpe: 0,
-      trimp: 0,
+      rpe: isGarmin ? null : 0,
+      trimp: isGarmin ? null : 0,
       link: "",
       linkstrava: "",
       comments: "",
@@ -249,24 +328,79 @@ const OutdoorScreen = ({
       locationCity: null,
       locationState: null,
       locationCountry: null,
-      distanceInMeters: 0,
-      durationInSeconds: 0,
-      paceInSeconds: 0,
+      distanceInMeters: isGarmin ? null : 0,
+      durationInSeconds: isGarmin ? null : 0,
+      paceInSeconds: isGarmin ? null : 0,
       executionDay: "",
     }),
-    [safeId],
+    [safeId, isGarmin],
   );
 
   const {
     control,
     handleSubmit,
     setValue,
+    reset,
     watch,
-    formState: { errors },
+    formState: { errors, dirtyFields },
   } = useForm<WorkoutFormData>({
     resolver: zodResolver(workoutSchema),
     defaultValues,
   });
+
+  useEffect(() => {
+    const activity = garmin.data;
+    if (!isGarmin || !activity || !ownerId) return;
+    if (hydratedGarmin.current === `${ownerId}:${activity.id}`) {
+      if (!dirtyFields.rpe && !garminEdits.current.rpe)
+        setValue("rpe", activity.prefill.rpe);
+      if (
+        !dirtyFields.distanceInMeters &&
+        !garminEdits.current.distanceInMeters
+      )
+        setValue("distanceInMeters", activity.prefill.distanceInMeters);
+      if (
+        !dirtyFields.durationInSeconds &&
+        !garminEdits.current.durationInSeconds
+      )
+        setValue("durationInSeconds", activity.prefill.durationInSeconds);
+      if (!dirtyFields.paceInSeconds && !garminEdits.current.paceInSeconds)
+        setValue("paceInSeconds", activity.prefill.paceInSeconds);
+      setValue("totalElevationGain", activity.metrics.ascentMeters);
+      setValue("averageHeartrate", activity.metrics.averageHeartRate);
+      setValue("averageCadence", activity.metrics.averageCadence);
+      setValue("calories", activity.metrics.calories);
+      return;
+    }
+    hydratedGarmin.current = `${ownerId}:${activity.id}`;
+    garminEdits.current = {};
+    reset({
+      ...defaultValues,
+      ...activity.prefill,
+      comments: "",
+      executionDay: activity.date ?? "",
+      source: "garmin",
+      elapsedTimeInSeconds: activity.metrics.elapsedSeconds,
+      totalElevationGain: activity.metrics.ascentMeters,
+      averageHeartrate: activity.metrics.averageHeartRate,
+      maxHeartrate: activity.metrics.maxHeartRate,
+      averageCadence: activity.metrics.averageCadence,
+      calories: activity.metrics.calories,
+      startLatitude: activity.metrics.startLatitude,
+      startLongitude: activity.metrics.startLongitude,
+    });
+  }, [
+    isGarmin,
+    garmin.data,
+    ownerId,
+    reset,
+    defaultValues,
+    setValue,
+    dirtyFields.rpe,
+    dirtyFields.distanceInMeters,
+    dirtyFields.durationInSeconds,
+    dirtyFields.paceInSeconds,
+  ]);
 
   const values = watch();
   const watchedExecutionDay = watch("executionDay");
@@ -282,19 +416,40 @@ const OutdoorScreen = ({
   const watchedCalories = watch("calories");
   const isEditing = Boolean(editFinishedId);
   const { data: editDetails, isLoading: isLoadingEdit } = useQuery({
-    queryKey: ["finished-activity-details-edit", editFinishedId],
+    queryKey: ["finished-activity-details-edit", ownerId, editFinishedId],
     queryFn: () => getFinishedActivitiesDetails(editFinishedId as string),
-    enabled: isEditing,
+    enabled: isEditing && !!ownerId,
   });
 
   useEffect(() => {
     if (!editDetails) return;
-    const studentComment = editDetails.comments?.find((comment) => !comment.isAdmin);
-    setValue("executionDay", String(editDetails.executionDay ?? "").slice(0, 10));
-    setValue("distanceInMeters", Number(editDetails.distanceInMeters ?? 0));
-    setValue("durationInSeconds", Number(editDetails.durationInSeconds ?? 0));
-    setValue("paceInSeconds", Number(editDetails.paceInSeconds ?? 0));
-    setValue("rpe", Number(editDetails.rpe ?? 0));
+    const studentComment = editDetails.comments?.find(
+      (comment) => !comment.isAdmin,
+    );
+    setValue(
+      "executionDay",
+      String(editDetails.executionDay ?? "").slice(0, 10),
+    );
+    setValue(
+      "distanceInMeters",
+      editDetails.distanceInMeters == null
+        ? null
+        : Number(editDetails.distanceInMeters),
+    );
+    setValue(
+      "durationInSeconds",
+      editDetails.durationInSeconds == null
+        ? null
+        : Number(editDetails.durationInSeconds),
+    );
+    setValue(
+      "paceInSeconds",
+      editDetails.paceInSeconds == null
+        ? null
+        : Number(editDetails.paceInSeconds),
+    );
+    setValue("source", editDetails.source ?? "");
+    setValue("rpe", editDetails.rpe ?? null);
     setValue("trimp", Number(editDetails.trimp ?? 0));
     setValue("comments", studentComment?.content ?? "");
   }, [editDetails, setValue]);
@@ -455,7 +610,7 @@ const OutdoorScreen = ({
         type: "success",
         text: "Dados importados do Strava com sucesso ✅",
       });
-    } catch (error) {
+    } catch {
       clearStravaFields(); // ✅ limpa quando der erro na requisição
 
       setStravaImportMessage({
@@ -467,16 +622,77 @@ const OutdoorScreen = ({
     }
   };
   async function onSubmit(data: WorkoutFormData) {
+    if (submitLock.current) return;
+    if (isGarmin) {
+      if (
+        !garmin.data ||
+        !ownerId ||
+        owner.current !== ownerId ||
+        !workoutSource
+      )
+        return;
+      submitLock.current = true;
+      setGarminFinishError(null);
+      setIsLoading(true);
+      try {
+        const saved = await finalizeGarminActivity(
+          garminActivityId!,
+          garminFinalizationPayload(safeId, workoutSource, garmin.data, data, {
+            ...dirtyFields,
+            ...garminEdits.current,
+          }),
+        );
+        if (owner.current !== ownerId) return;
+        clearShare();
+        void cache.invalidateQueries({
+          predicate: (q) =>
+            [
+              "history",
+              "finishedHistory",
+              "programs",
+              "workoutsData",
+              "workoutData",
+              "flechinha-assistant",
+            ].includes(String(q.queryKey[0])),
+        });
+        cache.removeQueries({ queryKey: ["garmin-activities", ownerId] });
+        router.replace({
+          pathname: "/activitie-details",
+          params: { finishedId: String(saved.finishedId), source: "history" },
+        } as any);
+      } catch (error) {
+        if (owner.current === ownerId) {
+          const message =
+            error instanceof GarminActivityError
+              ? error.message
+              : "Não foi possível finalizar o treino. Tente novamente.";
+          setGarminFinishError(message);
+          showNewToast(message);
+        }
+      } finally {
+        submitLock.current = false;
+        setIsLoading(false);
+      }
+      return;
+    }
+    submitLock.current = true;
     setIsLoading(true);
     try {
       const payload = Object.assign({}, data);
       payload.workoutsId = safeId;
-      payload.distanceInMeters = Number(payload.distanceInMeters);
-      payload.durationInSeconds = Number(payload.durationInSeconds);
-      payload.rpe = Number(payload.rpe);
+      payload.distanceInMeters =
+        payload.distanceInMeters == null
+          ? null
+          : Number(payload.distanceInMeters);
+      payload.durationInSeconds =
+        payload.durationInSeconds == null
+          ? null
+          : Number(payload.durationInSeconds);
+      payload.rpe = payload.rpe == null ? null : Number(payload.rpe);
       payload.link = payload.link;
       payload.linkstrava = payload.linkstrava;
-      payload.paceInSeconds = Number(payload.paceInSeconds);
+      payload.paceInSeconds =
+        payload.paceInSeconds == null ? null : Number(payload.paceInSeconds);
       payload.executionDay = convertDate(payload.executionDay);
       if (isEditing) {
         await updateFinished(editFinishedId as string, payload);
@@ -488,28 +704,27 @@ const OutdoorScreen = ({
       }
       const finished = await finishedWorkout(payload);
 
-      router.push(
-        {
-          pathname: "/shared",
-          params: {
-            id: String(finished.id),
-            layout: "1",
-            distanceInMeters: String(payload.distanceInMeters),
-            durationInSeconds: String(payload.durationInSeconds),
-            paceInSeconds: String(payload.paceInSeconds),
-            rpe: String(payload.rpe),
-            title: titleStr ?? "",
-            subtitle: subtitle ?? "",
-            trimp: String(payload.trimp ?? 0),
-          },
-        } as any,
-      );
+      router.push({
+        pathname: "/shared",
+        params: {
+          id: String(finished.id),
+          layout: "1",
+          distanceInMeters: String(payload.distanceInMeters),
+          durationInSeconds: String(payload.durationInSeconds),
+          paceInSeconds: String(payload.paceInSeconds),
+          rpe: String(payload.rpe),
+          title: titleStr ?? "",
+          subtitle: subtitle ?? "",
+          trimp: String(payload.trimp ?? 0),
+        },
+      } as any);
     } catch (err) {
       const parsedError = err as Error;
       if (!toast.isActive(toastId)) {
         showNewToast(parsedError.message);
       }
     } finally {
+      submitLock.current = false;
       setIsLoading(false);
     }
   }
@@ -574,32 +789,105 @@ const OutdoorScreen = ({
     },
   ];
 
-  const getTrimp = () => {
-    const durationInSeconds = Number(values.durationInSeconds);
-    if (durationInSeconds > 0) {
-      const durationInMinutes = durationInSeconds / 60;
-      const trimp = durationInMinutes * values.rpe;
-      const formattedTrimp = trimp.toFixed(2);
-      setValue("trimp", Number(formattedTrimp));
-      return formattedTrimp;
-    }
-    return 0;
-  };
-
   useEffect(() => {
-    getTrimp();
-  }, [values.durationInSeconds, values.rpe]);
+    const duration = values.durationInSeconds;
+    const rpe = values.rpe;
+    setValue(
+      "trimp",
+      duration != null && duration > 0 && rpe != null
+        ? Number(((duration / 60) * rpe).toFixed(2))
+        : isGarmin
+          ? null
+          : 0,
+    );
+  }, [values.durationInSeconds, values.rpe, isGarmin, setValue]);
 
-  if (isLoading || isLoadingEdit) {
+  if (isGarmin && !sessionLoading && !session)
+    return <Redirect href={"/(auth)/(login)" as any} />;
+  if (
+    isLoading ||
+    isLoadingEdit ||
+    (isGarmin && (sessionLoading || garmin.isPending))
+  )
     return <Loading />;
-  }
+  if (
+    isGarmin &&
+    ((garmin.isError && !garmin.data) || !garmin.data?.ready || !workoutSource)
+  )
+    return (
+      <View className="flex-1 bg-black px-5">
+        <Header title="Finalizar corrida" />
+        <Text className="text-white my-6">
+          {garmin.error instanceof GarminActivityError
+            ? garmin.error.message
+            : "Essa atividade ainda não está disponível para finalizar o treino."}
+        </Text>
+        <Button variant="outline" onPress={() => void garmin.refetch()}>
+          <ButtonText>Tentar novamente</ButtonText>
+        </Button>
+        <Button
+          variant="outline"
+          onPress={() => router.replace("/garmin/activity" as any)}
+        >
+          <ButtonText>Voltar à seleção de treinos</ButtonText>
+        </Button>
+      </View>
+    );
 
   return (
     <View className="flex-1 bg-black">
-      <Header title="Finalizar treino outdoor" />
+      <Header
+        title={
+          isGarmin ? "Finalizar corrida Garmin" : "Finalizar treino outdoor"
+        }
+      />
       <ScrollView>
+        {isGarmin && (
+          <Box className="mx-4 mt-3 rounded-xl bg-[#191b20] p-4">
+            <Text className="text-white font-semibold">
+              {garmin.data?.attribution}
+            </Text>
+            <Text className="text-typography-500">
+              Realizada em {formatGarminDate(garmin.data?.date ?? null)}.
+              Confira os dados antes de salvar.
+            </Text>
+            <Text className="text-typography-500">
+              {garmin.data?.recordedRpe == null
+                ? "PSE não informada pela Garmin. Você pode preencher abaixo."
+                : `PSE registrada no relógio: ${garmin.data.recordedRpe.toLocaleString("pt-BR")}. Você pode ajustar abaixo.`}
+            </Text>
+            {garmin.data?.workoutFeel != null && (
+              <Text className="text-typography-500">
+                Sensação registrada no relógio: {garmin.data.workoutFeel}/100
+              </Text>
+            )}
+          </Box>
+        )}
+        {isGarmin &&
+          garmin.data &&
+          ["pending", "processing", "retry"].includes(
+            garmin.data.fileStatus,
+          ) && (
+            <Box className="mx-4 mt-3">
+              <Text className="text-typography-500">
+                A Garmin ainda está enviando os dados complementares. Se você já
+                preencheu a PSE, sua escolha será mantida.
+              </Text>
+              <Button
+                variant="outline"
+                onPress={() => void garmin.refetch()}
+                isDisabled={garmin.isFetching}
+              >
+                <ButtonText>Atualizar dados Garmin</ButtonText>
+              </Button>
+            </Box>
+          )}
         <Box className="px-4 pt-2">
-          <Pressable onPress={() => setModalVisible(true)} className="w-full">
+          <Pressable
+            disabled={isGarmin}
+            onPress={() => setModalVisible(true)}
+            className="w-full"
+          >
             <Box pointerEvents="none">
               <Text className="text-typography-600 text-base">
                 Data de realização do treino
@@ -631,107 +919,142 @@ const OutdoorScreen = ({
             </Text>
           )}
         </Box>
-        {isConnected && watchedExecutionDay && (
-          <>
-            <Box className="px-4 pt-2">
-              <TouchableOpacity
-                activeOpacity={0.8}
-                className="flex-row items-center justify-center bg-[#FC4C02] py-3 rounded-xl gap-2"
-                onPress={(e) => handleImportFromStrava(e)}
-                disabled={isImporting} // ✅ aqui
-              >
-                <FontAwesome5 name="strava" size={18} color="#fff" />
-                <Text className="text-white font-semibold text-sm">
-                  {isImporting ? "Importando..." : "Importar treino do Strava"}
-                </Text>
-              </TouchableOpacity>
-
-              {stravaImportMessage && (
-                <Text
-                  className={`text-sm mt-2 text-center ${
-                    stravaImportMessage.type === "success"
-                      ? "text-green-400"
-                      : "text-red-400"
-                  }`}
-                >
-                  {stravaImportMessage.text}
-                </Text>
-              )}
-            </Box>
-            {activityPolyline && (
-              <Box className="px-4 pt-4">
-                <ActivityMap encodedPolyline={activityPolyline} />
-              </Box>
-            )}
-            {watchedLinkStrava && (
+        {!isGarmin &&
+          editDetails?.source !== "garmin" &&
+          isConnected &&
+          watchedExecutionDay && (
+            <>
               <Box className="px-4 pt-2">
-                <Text className="text-typography-600 text-base mb-1">
-                  Link do Strava
-                </Text>
-                <Controller
-                  control={control}
-                  name="linkstrava"
-                  render={({ field: { onChange, value } }) => (
-                    <Input
-                      variant="rounded"
-                      className="border-0 bg-[#2b2b2b9d] rounded-md mt-1 mb-1 w-full"
-                      size="lg"
-                      isDisabled
-                    >
-                      <InputField
-                        editable
-                        value={value}
-                        onChangeText={onChange}
-                        placeholder="Link do Strava"
-                        className="placeholder:text-typography-400"
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        autoCorrect={false}
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  className="flex-row items-center justify-center bg-[#FC4C02] py-3 rounded-xl gap-2"
+                  onPress={(e) => handleImportFromStrava(e)}
+                  disabled={isImporting} // ✅ aqui
+                >
+                  <FontAwesome5 name="strava" size={18} color="#fff" />
+                  <Text className="text-white font-semibold text-sm">
+                    {isImporting
+                      ? "Importando..."
+                      : "Importar treino do Strava"}
+                  </Text>
+                </TouchableOpacity>
+
+                {stravaImportMessage && (
+                  <Text
+                    className={`text-sm mt-2 text-center ${
+                      stravaImportMessage.type === "success"
+                        ? "text-green-400"
+                        : "text-red-400"
+                    }`}
+                  >
+                    {stravaImportMessage.text}
+                  </Text>
+                )}
+              </Box>
+              {activityPolyline && (
+                <Box className="px-4 pt-4">
+                  <ActivityMap encodedPolyline={activityPolyline} />
+                </Box>
+              )}
+              {watchedLinkStrava && (
+                <Box className="px-4 pt-2">
+                  <Text className="text-typography-600 text-base mb-1">
+                    Link do Strava
+                  </Text>
+                  <Controller
+                    control={control}
+                    name="linkstrava"
+                    render={({ field: { onChange, value } }) => (
+                      <Input
+                        variant="rounded"
+                        className="border-0 bg-[#2b2b2b9d] rounded-md mt-1 mb-1 w-full"
+                        size="lg"
+                        isDisabled
+                      >
+                        <InputField
+                          editable
+                          value={value}
+                          onChangeText={onChange}
+                          placeholder="Link do Strava"
+                          className="placeholder:text-typography-400"
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                        />
+                      </Input>
+                    )}
+                  />
+                </Box>
+              )}
+              {watchedLinkStrava && (
+                <Box className="px-4 pt-3">
+                  <Text className="text-typography-600 text-base mb-2">
+                    Dados importados do Strava
+                  </Text>
+                  <View className="rounded-xl bg-[#191b20] px-4 py-4">
+                    <View className="flex-row flex-wrap">
+                      <ImportedMetricLabel
+                        label="GANHO DE ELEVAÇÃO"
+                        value={formatIntegerMetricLabel(
+                          watchedTotalElevationGain,
+                          "m",
+                        )}
                       />
-                    </Input>
+                      <ImportedMetricLabel
+                        label="FC MÉDIA"
+                        value={formatIntegerMetricLabel(
+                          watchedAverageHeartrate,
+                          "bpm",
+                        )}
+                      />
+                      <ImportedMetricLabel
+                        label="CADÊNCIA"
+                        value={formatIntegerMetricLabel(
+                          typeof watchedAverageCadence === "number"
+                            ? watchedAverageCadence * 2
+                            : null,
+                          "spm",
+                        )}
+                      />
+                      <ImportedMetricLabel
+                        label="CALORIAS"
+                        value={formatIntegerMetricLabel(watchedCalories)}
+                      />
+                    </View>
+                  </View>
+                </Box>
+              )}
+            </>
+          )}
+        {isGarmin && (
+          <Box className="px-4 pt-4">
+            <View className="rounded-xl bg-[#191b20] px-4 py-4">
+              <View className="flex-row flex-wrap">
+                <ImportedMetricLabel
+                  label="GANHO DE ELEVAÇÃO"
+                  value={formatIntegerMetricLabel(
+                    watchedTotalElevationGain,
+                    "m",
                   )}
                 />
-              </Box>
-            )}
-            {watchedLinkStrava && (
-              <Box className="px-4 pt-3">
-                <Text className="text-typography-600 text-base mb-2">
-                  Dados importados do Strava
-                </Text>
-                <View className="rounded-xl bg-[#191b20] px-4 py-4">
-                  <View className="flex-row flex-wrap">
-                    <ImportedMetricLabel
-                      label="GANHO DE ELEVAÇÃO"
-                      value={formatIntegerMetricLabel(
-                        watchedTotalElevationGain,
-                        "m",
-                      )}
-                    />
-                    <ImportedMetricLabel
-                      label="FC MÉDIA"
-                      value={formatIntegerMetricLabel(
-                        watchedAverageHeartrate,
-                        "bpm",
-                      )}
-                    />
-                    <ImportedMetricLabel
-                      label="CADÊNCIA"
-                      value={formatIntegerMetricLabel(
-                        typeof watchedAverageCadence === "number"
-                          ? watchedAverageCadence * 2
-                          : null,
-                        "spm",
-                      )}
-                    />
-                    <ImportedMetricLabel
-                      label="CALORIAS"
-                      value={formatIntegerMetricLabel(watchedCalories)}
-                    />
-                  </View>
-                </View>
-              </Box>
-            )}
-          </>
+                <ImportedMetricLabel
+                  label="FC MÉDIA"
+                  value={formatIntegerMetricLabel(
+                    watchedAverageHeartrate,
+                    "bpm",
+                  )}
+                />
+                <ImportedMetricLabel
+                  label="CADÊNCIA"
+                  value={formatIntegerMetricLabel(watchedAverageCadence, "spm")}
+                />
+                <ImportedMetricLabel
+                  label="CALORIAS"
+                  value={formatIntegerMetricLabel(watchedCalories)}
+                />
+              </View>
+            </View>
+          </Box>
         )}
         <Box className="px-4 pt-5">
           <Text className="text-typography-600 text-base mb-1">
@@ -747,7 +1070,7 @@ const OutdoorScreen = ({
                 size="lg"
               >
                 <InputField
-                  editable
+                  editable={!isGarmin}
                   value={value}
                   onChangeText={onChange}
                   placeholder="Cole o link da atividade"
@@ -778,7 +1101,11 @@ const OutdoorScreen = ({
               >
                 <InputField
                   editable={false}
-                  value={convertMetersToKilometersFormat(distanceInMeters)}
+                  value={
+                    distanceInMeters == null
+                      ? "Não informado"
+                      : convertMetersToKilometersFormat(distanceInMeters)
+                  }
                   className="placeholder:text-typography-400"
                   autoComplete="off"
                   autoCapitalize="none"
@@ -811,7 +1138,11 @@ const OutdoorScreen = ({
               >
                 <InputField
                   editable={false}
-                  value={convertSecondsToHourMinuteFormat(durationInSeconds)}
+                  value={
+                    durationInSeconds == null
+                      ? "Não informado"
+                      : convertSecondsToHourMinuteFormat(durationInSeconds)
+                  }
                   className="placeholder:text-typography-400"
                   autoComplete="off"
                   autoCapitalize="none"
@@ -842,7 +1173,13 @@ const OutdoorScreen = ({
               >
                 <InputField
                   editable={false}
-                  value={convertPaceToSpeed(paceInSeconds)}
+                  value={
+                    paceInSeconds == null
+                      ? "Não informado"
+                      : isGarmin
+                        ? `${Math.floor(paceInSeconds / 100)}:${String(paceInSeconds % 100).padStart(2, "0")} min/km`
+                        : convertPaceToSpeed(paceInSeconds)
+                  }
                   className="placeholder:text-typography-400"
                   autoComplete="off"
                   autoCapitalize="none"
@@ -887,6 +1224,26 @@ const OutdoorScreen = ({
               Percepção Subjetiva de Esforço(PSE)
             </Text>
           </VStack>
+          {isGarmin && (
+            <Text className="text-white mb-3">
+              PSE selecionada:{" "}
+              {watchedRpe == null
+                ? "Não informada"
+                : watchedRpe.toLocaleString("pt-BR")}
+            </Text>
+          )}
+          {isGarmin && (
+            <Button
+              variant="outline"
+              className="mb-4"
+              onPress={() => {
+                garminEdits.current.rpe = true;
+                setValue("rpe", null, { shouldDirty: true });
+              }}
+            >
+              <ButtonText>Deixar PSE sem informação</ButtonText>
+            </Button>
+          )}
           <VStack space="sm" className="items-start gap-1">
             {colors.map(({ value, color, label, icon }) => {
               const isSelected = watchedRpe === value;
@@ -896,7 +1253,13 @@ const OutdoorScreen = ({
                 : "";
 
               return (
-                <Pressable key={value} onPress={() => setValue("rpe", value)}>
+                <Pressable
+                  key={value}
+                  onPress={() => {
+                    garminEdits.current.rpe = true;
+                    setValue("rpe", value, { shouldDirty: true });
+                  }}
+                >
                   <HStack
                     className={`items-center gap-2 ${selectedStyle} ${color}`}
                   >
@@ -937,7 +1300,7 @@ const OutdoorScreen = ({
           >
             <InputField
               editable={false}
-              value={String(trimp)}
+              value={trimp == null ? "Não informado" : String(trimp)}
               className="placeholder:text-typography-400"
               autoComplete="off"
               autoCapitalize="none"
@@ -945,8 +1308,32 @@ const OutdoorScreen = ({
             />
           </Input>
         </Box>
+        {isGarmin && (
+          <Box className="px-4 pt-5">
+            {garminFinishError && (
+              <Text accessibilityRole="alert" className="text-red-400 mb-3">
+                {garminFinishError}
+              </Text>
+            )}
+            <Button
+              variant="outline"
+              onPress={() => router.replace("/garmin/activity" as any)}
+            >
+              <ButtonText>Selecionar outro treino</ButtonText>
+            </Button>
+          </Box>
+        )}
         <HStack className="gap-4 py-10 justify-end w-full px-4">
-          <Button variant="outline" size="md" onPress={() => router.back()}>
+          <Button
+            variant="outline"
+            size="md"
+            onPress={() => {
+              if (isGarmin) {
+                clearShare();
+                router.replace("/(tabs)/(home)" as any);
+              } else router.back();
+            }}
+          >
             <ButtonText>Fechar</ButtonText>
           </Button>
           <Button
@@ -1004,10 +1391,13 @@ const OutdoorScreen = ({
         visible={showDistancePicker}
         onClose={() => setDistanceShowPicker(false)}
         onConfirm={(valueInMeters) => {
-          setValue("distanceInMeters", Number(valueInMeters));
+          garminEdits.current.distanceInMeters = true;
+          setValue("distanceInMeters", Number(valueInMeters), {
+            shouldDirty: true,
+          });
           setDistanceShowPicker(false);
         }}
-        initialValue={values.distanceInMeters}
+        initialValue={values.distanceInMeters ?? 0}
         title="Selecione a distância percorrida (km)"
       />
 
@@ -1015,22 +1405,47 @@ const OutdoorScreen = ({
         visible={showTimePicker}
         onClose={() => setTimeShowPicker(false)}
         onConfirm={(value) => {
-          setValue("durationInSeconds", Number(value));
+          garminEdits.current.durationInSeconds = true;
+          setValue("durationInSeconds", Number(value), { shouldDirty: true });
           setTimeShowPicker(false);
         }}
-        initialValue={values.durationInSeconds}
+        initialValue={values.durationInSeconds ?? 0}
       />
 
-      <DistancePicker
-        visible={showPacePicker}
-        onClose={() => setPaceShowPicker(false)}
-        onConfirm={(value) => {
-          setValue("paceInSeconds", Number(value));
-          setPaceShowPicker(false);
-        }}
-        initialValue={values.paceInSeconds}
-        title="Selecione o pace médio (km)"
-      />
+      {isGarmin ? (
+        <TimePicker
+          minutesOnly
+          title="Pace médio (min:seg por km)"
+          visible={showPacePicker}
+          onClose={() => setPaceShowPicker(false)}
+          initialValue={
+            paceInSeconds == null
+              ? 0
+              : Math.floor(paceInSeconds / 100) * 60 + (paceInSeconds % 100)
+          }
+          onConfirm={(raw) => {
+            const seconds = Number(raw);
+            garminEdits.current.paceInSeconds = true;
+            setValue(
+              "paceInSeconds",
+              Math.floor(seconds / 60) * 100 + (seconds % 60),
+              { shouldDirty: true },
+            );
+            setPaceShowPicker(false);
+          }}
+        />
+      ) : (
+        <DistancePicker
+          visible={showPacePicker}
+          onClose={() => setPaceShowPicker(false)}
+          onConfirm={(value) => {
+            setValue("paceInSeconds", Number(value), { shouldDirty: true });
+            setPaceShowPicker(false);
+          }}
+          initialValue={values.paceInSeconds ?? 0}
+          title="Selecione o pace médio (km)"
+        />
+      )}
     </View>
   );
 };

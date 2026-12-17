@@ -2,6 +2,12 @@ import { CommentItem } from "./commnets.type";
 
 export type ActivityDetailsResponse = {
   id?: number;
+  source?: string | null;
+  garminActivityId?: string | null;
+  garminDeviceName?: string | null;
+  garminRecordedRpe?: number | null;
+  garminWorkoutFeel?: number | null;
+  attribution?: string | null;
   workoutsId?: string | null;
   executionDay?: string | null;
   distance?: number | string | null;

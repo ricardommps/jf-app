@@ -12,6 +12,7 @@ interface PickerModalProps {
   onConfirm: (value: string) => void;
   initialValue: number;
   title?: string;
+  minutesOnly?: boolean;
 }
 
 const TimePicker = ({
@@ -20,6 +21,7 @@ const TimePicker = ({
   onConfirm,
   initialValue = 1000,
   title,
+  minutesOnly = false,
 }: PickerModalProps) => {
   const [selectedHours, setSelectedHours] = useState(0);
   const [selectedMinutes, setSelectedMinutes] = useState(0);
@@ -43,7 +45,9 @@ const TimePicker = ({
 
   const handleConfirm = () => {
     const totalSeconds =
-      selectedHours * 3600 + selectedMinutes * 60 + selectedSeconds;
+      (minutesOnly ? 0 : selectedHours) * 3600 +
+      selectedMinutes * 60 +
+      selectedSeconds;
     onConfirm(totalSeconds.toString()); // Salva o valor correto em metros
   };
 
@@ -70,19 +74,23 @@ const TimePicker = ({
             {title ? title : "Selecione o tempo de treino(hh:mm:ss)"}
           </Heading>
           <View className="flex-row justify-evenly items-center">
-            <WheelPickerExpo
-              height={160}
-              width={80}
-              initialSelectedIndex={selectedHours}
-              items={hour}
-              onChange={({ item }) => setSelectedHours(item.value)}
-              backgroundColor="#131212"
-              selectedStyle={{ borderColor: "#ffffff", borderWidth: 2 }}
-              renderItem={(props) => <Text>{props.label}</Text>}
-              key={`pickerHours-${forceUpdate}`}
-            />
+            {!minutesOnly && (
+              <>
+                <WheelPickerExpo
+                  height={160}
+                  width={80}
+                  initialSelectedIndex={selectedHours}
+                  items={hour}
+                  onChange={({ item }) => setSelectedHours(item.value)}
+                  backgroundColor="#131212"
+                  selectedStyle={{ borderColor: "#ffffff", borderWidth: 2 }}
+                  renderItem={(props) => <Text>{props.label}</Text>}
+                  key={`pickerHours-${forceUpdate}`}
+                />
 
-            <Text className="text-white text-3xl">:</Text>
+                <Text className="text-white text-3xl">:</Text>
+              </>
+            )}
 
             <WheelPickerExpo
               height={160}

@@ -1,3 +1,4 @@
+import { useLatestAnthropometry } from "@/hooks/useAnthropometry";
 import Loading from "@/components/shared/loading";
 import { Button, ButtonIcon, ButtonText } from "@/components/ui/button";
 import { useSession } from "@/contexts/Authentication";
@@ -24,6 +25,7 @@ import {
 } from "lucide-react-native";
 import React, { ReactNode, useEffect, useMemo, useRef } from "react";
 import {
+  Image,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -129,6 +131,7 @@ export default function Menu() {
   const sessionProfile = getProfile();
   const { data: lessonPackages = [] } = useMyLessonPackages();
   const hasLessonPackages = lessonPackages.length > 0;
+  const anthropometry = useLatestAnthropometry();
 
   const { data: runnerProgramData, isLoading: isRunnerProgramLoading } =
     useQuery<ProgramItem[]>({
@@ -335,6 +338,36 @@ export default function Menu() {
         </View>
 
         <MenuSection title="CONFIGURAÇÕES DA CONTA" items={accountItems} />
+        {anthropometry.hasAssessment && (
+          <MenuSection title="AVALIAÇÕES" items={[{
+            key: "anthropometry",
+            title: "Avaliação Antropométrica",
+            description: "Confira suas medidas e acompanhe sua evolução",
+            iconBackgroundColor: "rgba(100, 37, 233, 0.16)",
+            icon: <ClipboardList color="#C4B5FD" size={22} />,
+            onPress: () => router.push(appendFromMenuParam("/anthropometry") as any),
+          }]} />
+        )}
+        <MenuSection
+          title="INTEGRAÇÕES"
+          items={[
+            {
+              key: "garmin",
+              title: "Garmin Connect",
+              description: "Conecte sua conta Garmin e gerencie permissões",
+              iconBackgroundColor: "rgba(55, 222, 188, 0.12)",
+              icon: (
+                <Image
+                  source={require("@/assets/images/garmin/garmin-connect.png")}
+                  style={{ width: 24, height: 24 }}
+                  resizeMode="contain"
+                  accessibilityLabel="Garmin Connect"
+                />
+              ),
+              onPress: () => router.push(appendFromMenuParam("/garmin") as any),
+            },
+          ]}
+        />
         <MenuSection title="CORRIDA" items={runningItems} />
 
         <View style={styles.logoutContainer}>

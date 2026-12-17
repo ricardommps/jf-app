@@ -20,12 +20,17 @@ export async function updateFinished(finishedId: string, payload: any) {
     const response = await axiosInstance.put(
       `/api/v2/finished/edit/${finishedId}`,
       payload,
+      {
+        sensitiveData: payload.source === "garmin",
+        skipNetworkErrorHandler: payload.source === "garmin",
+      },
     );
     return response.data;
   } catch (error: any) {
-    Sentry.captureException(error, {
-      extra: { context: "updateFinished", finishedId, payload },
-    });
+    if (payload.source !== "garmin")
+      Sentry.captureException(error, {
+        extra: { context: "updateFinished", finishedId, payload },
+      });
     throw error;
   }
 }

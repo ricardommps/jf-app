@@ -1,7 +1,16 @@
+import {
+  IncomingShareProvider,
+  useIncomingShare,
+} from "@/contexts/IncomingShareContext";
+import {
+  GarminShareProvider,
+  useGarminShare,
+} from "@/contexts/GarminShareContext";
 import { LoadingOverlayProvider } from "@/components/shared/loading";
 import { GluestackUIProvider } from "@/components/ui/gluestack-ui-provider";
 import { Image } from "@/components/ui/image";
 import { ENV } from "@/config/env";
+import { isGarminSensitiveUrl } from "@/utils/garmin";
 import { SessionProvider } from "@/contexts/Authentication";
 import { NotificationProvider } from "@/contexts/NotificationContext";
 import { ThemeContext, ThemeProvider } from "@/contexts/theme-context";
@@ -45,13 +54,24 @@ import {
 } from "react-native-safe-area-context";
 
 Sentry.init({
+  beforeBreadcrumb(breadcrumb) {
+    if (
+      isGarminSensitiveUrl(breadcrumb.data?.url) ||
+      isGarminSensitiveUrl(breadcrumb.message)
+    )
+      return null;
+    return breadcrumb;
+  },
+  beforeSend(event) {
+    return isGarminSensitiveUrl(event.request?.url) ? null : event;
+  },
   dsn: ENV.SENTRY_DSN,
   sendDefaultPii: true,
   enableLogs: true,
   replaysSessionSampleRate: 0.1,
   replaysOnErrorSampleRate: 1,
   integrations: [
-    Sentry.mobileReplayIntegration(),
+    Sentry.mobileReplayIntegration({ maskAllText: true, maskAllImages: true }),
     Sentry.feedbackIntegration(),
   ],
 });
@@ -77,9 +97,14 @@ function IntegratedNotificationHandler() {
   const router = useRouter();
   const pathname = usePathname();
   const hasProcessedInitial = useRef(false);
+  const { pending } = useGarminShare();
+  const { isHandlingShare } = useIncomingShare();
+  const sharePending = useRef(false);
+  sharePending.current = !!pending || isHandlingShare;
 
   const safeNavigate = (path: string, delay: number = 300) => {
     setTimeout(() => {
+      if (sharePending.current) return;
       try {
         if (pathname !== undefined) {
           router.replace(path as any);
@@ -93,7 +118,7 @@ function IntegratedNotificationHandler() {
   };
 
   const handleNotificationData = (_data: any) => {
-    safeNavigate("/(tabs)/(home)");
+    if (!sharePending.current) safeNavigate("/(tabs)/(home)");
   };
 
   useEffect(() => {
@@ -160,7 +185,7 @@ const SplashScreenView: React.FC<SplashScreenProps> = ({ onFinish }) => {
       <StatusBar style="light" backgroundColor="#000000" translucent={false} />
       <View style={styles.logoContainer}>
         <Image
-          source={require("@/assets/images/logo_inicial.png")}
+          source={require("@/assets/images/logo_inicial_natal.png")}
           alt="logo"
           size="none"
           resizeMode="contain"
@@ -172,6 +197,7 @@ const SplashScreenView: React.FC<SplashScreenProps> = ({ onFinish }) => {
 };
 
 const MainLayout = () => {
+  const { isHandlingShare } = useIncomingShare();
   LocaleConfig.locales["pt-br"] = {
     monthNames: [
       "Janeiro",
@@ -238,7 +264,12 @@ const MainLayout = () => {
   }, [fontsLoaded]);
 
   useEffect(() => {
-    if (!appReady || showSplash || startupChecksExecutedRef.current) {
+    if (
+      !appReady ||
+      showSplash ||
+      isHandlingShare ||
+      startupChecksExecutedRef.current
+    ) {
       return;
     }
 
@@ -283,7 +314,7 @@ const MainLayout = () => {
     return () => {
       isMounted = false;
     };
-  }, [appReady, showSplash]);
+  }, [appReady, showSplash, isHandlingShare]);
 
   useEffect(() => {
     Audio.setAudioModeAsync({
@@ -361,63 +392,65 @@ const MainLayout = () => {
         <LoadingOverlayProvider>
           <NotificationProvider>
             <SessionProvider>
-              <StatusBar
-                style="light"
-                translucent={false}
-                backgroundColor="#000000"
-              />
-              <Slot />
-              <IntegratedNotificationHandler />
-              {forceUpdateStatus ? (
-                <View style={styles.forceUpdateOverlay}>
-                  <View style={styles.forceUpdateCard}>
-                    <Text style={styles.forceUpdateTitle}>
-                      {forceUpdateStatus.title}
-                    </Text>
-                    <Text style={styles.forceUpdateMessage}>
-                      {forceUpdateStatus.message}
-                    </Text>
-
-                    {currentVersionLabel ? (
-                      <Text style={styles.forceUpdateMetaText}>
-                        {currentVersionLabel}
+              <GarminShareProvider>
+                <StatusBar
+                  style="light"
+                  translucent={false}
+                  backgroundColor="#000000"
+                />
+                <Slot />
+                <IntegratedNotificationHandler />
+                {forceUpdateStatus ? (
+                  <View style={styles.forceUpdateOverlay}>
+                    <View style={styles.forceUpdateCard}>
+                      <Text style={styles.forceUpdateTitle}>
+                        {forceUpdateStatus.title}
                       </Text>
-                    ) : null}
-
-                    {minimumVersionLabel ? (
-                      <Text style={styles.forceUpdateMetaTextStrong}>
-                        {minimumVersionLabel}
+                      <Text style={styles.forceUpdateMessage}>
+                        {forceUpdateStatus.message}
                       </Text>
-                    ) : null}
 
-                    <TouchableOpacity
-                      activeOpacity={0.85}
-                      onPress={handleOpenStore}
-                      disabled={!forceUpdateStatus.storeUrl || isOpeningStore}
-                      style={[
-                        styles.forceUpdateButton,
-                        !forceUpdateStatus.storeUrl &&
-                          styles.forceUpdateButtonDisabled,
-                      ]}
-                    >
-                      {isOpeningStore ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={styles.forceUpdateButtonText}>
-                          Atualizar agora
+                      {currentVersionLabel ? (
+                        <Text style={styles.forceUpdateMetaText}>
+                          {currentVersionLabel}
                         </Text>
-                      )}
-                    </TouchableOpacity>
+                      ) : null}
 
-                    {!forceUpdateStatus.storeUrl ? (
-                      <Text style={styles.forceUpdateSupportText}>
-                        Link da loja não configurado. Defina APP_STORE_URL_
-                        {forceUpdateStatus.platform.toUpperCase()} na API.
-                      </Text>
-                    ) : null}
+                      {minimumVersionLabel ? (
+                        <Text style={styles.forceUpdateMetaTextStrong}>
+                          {minimumVersionLabel}
+                        </Text>
+                      ) : null}
+
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={handleOpenStore}
+                        disabled={!forceUpdateStatus.storeUrl || isOpeningStore}
+                        style={[
+                          styles.forceUpdateButton,
+                          !forceUpdateStatus.storeUrl &&
+                            styles.forceUpdateButtonDisabled,
+                        ]}
+                      >
+                        {isOpeningStore ? (
+                          <ActivityIndicator color="#FFFFFF" />
+                        ) : (
+                          <Text style={styles.forceUpdateButtonText}>
+                            Atualizar agora
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+
+                      {!forceUpdateStatus.storeUrl ? (
+                        <Text style={styles.forceUpdateSupportText}>
+                          Link da loja não configurado. Defina APP_STORE_URL_
+                          {forceUpdateStatus.platform.toUpperCase()} na API.
+                        </Text>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-              ) : null}
+                ) : null}
+              </GarminShareProvider>
             </SessionProvider>
           </NotificationProvider>
         </LoadingOverlayProvider>
@@ -428,11 +461,13 @@ const MainLayout = () => {
 
 export default Sentry.wrap(function RootLayout() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <MainLayout />
-      </ThemeProvider>
-    </QueryClientProvider>
+    <IncomingShareProvider>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MainLayout />
+        </ThemeProvider>
+      </QueryClientProvider>
+    </IncomingShareProvider>
   );
 });
 
