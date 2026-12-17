@@ -56,6 +56,16 @@
         "URLAPP": "https://jftreinos.com.br/dashboard/",
         "EXPO_PUBLIC_ENVIRONMENT": "development"
       }
+    },
+    "production-apk": {
+      "extends": "production",
+      "distribution": "internal",
+      "environment": "production",
+      "channel": "production-apk",
+      "autoIncrement": true,
+      "android": {
+        "buildType": "apk"
+      }
     }
   },
   "submit": {
